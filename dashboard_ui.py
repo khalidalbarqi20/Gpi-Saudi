@@ -56,10 +56,10 @@ def build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categor
 
     if chosen:
         final = int(chosen.get("final_opportunity", chosen.get("opportunity_score", 0)))
-        final_label = f'{chosen.get("icon", "")} {chosen.get("cat_name", "")}'
+        final_label = _e(f'{chosen.get("icon", "")} {chosen.get("cat_name", "")}')
     elif best:
         final = int(best[0].get("final_opportunity", best[0].get("opportunity_score", 0)))
-        final_label = f'الأفضل: {best[0].get("icon", "")} {best[0].get("cat_name", "")}'
+        final_label = _e(f'الأفضل: {best[0].get("icon", "")} {best[0].get("cat_name", "")}')
     else:
         final, final_label = opp, "فرصة الدخول"
     fl = score_to_level(final)
@@ -237,10 +237,15 @@ function toggle(i){
  p.innerHTML=`<div class="ph"><span>${t.icon} ${t.label}</span><button onclick="closeAll()">إخفاء</button></div>${t.tap}<div class="sub" style="margin-top:8px">اضغط مطولاً على الأيقونة للمزيد</div>`;
  p.classList.add('show');document.querySelector(`.tile[data-i="${i}"]`).classList.add('on');openI=i;fit();
  p.scrollIntoView({block:'nearest',behavior:'smooth'})}
+function place(){const bg=document.getElementById('bg');let top=0,bot=window.innerHeight;
+ try{const r=window.frameElement.getBoundingClientRect(),ph=window.parent.innerHeight;
+  const t=Math.max(0,-r.top),b=Math.min(r.height,ph-r.top);if(b-t>160){top=t;bot=b}}catch(e){}
+ bg.style.top=top+'px';bg.style.bottom=Math.max(0,window.innerHeight-bot)+'px'}
 function sheet(i){const t=D.tiles[i];
  document.getElementById('sheet').innerHTML=`<div class="sh"><span>${t.icon} ${t.label}</span><button onclick="closeSheet()">✕</button></div>${t.more}`;
- document.getElementById('bg').classList.add('show')}
+ place();document.getElementById('bg').classList.add('show')}
 function closeSheet(){document.getElementById('bg').classList.remove('show')}
+try{window.parent.addEventListener('scroll',()=>{if(document.getElementById('bg').classList.contains('show'))place()},true)}catch(e){}
 document.getElementById('bg').addEventListener('click',e=>{if(e.target.id==='bg')closeSheet()});
 
 document.querySelectorAll('.tile').forEach(el=>{
@@ -255,8 +260,9 @@ document.querySelectorAll('.tile').forEach(el=>{
  el.addEventListener('mouseleave',()=>{clearTimeout(timer);el.classList.remove('press')});
  el.addEventListener('contextmenu',e=>e.preventDefault());
 });
-function fit(){try{const H=document.documentElement.scrollHeight;window.frameElement.style.height=(H+4)+'px'}catch(e){}}
-new ResizeObserver(fit).observe(document.body);window.addEventListener('load',fit);fit();
+function fit(){try{const H=Math.ceil(document.getElementById('root').getBoundingClientRect().height)+2;
+ const f=window.frameElement;if(f&&parseInt(f.style.height||f.offsetHeight)!==H)f.style.height=H+'px'}catch(e){}}
+new ResizeObserver(fit).observe(document.getElementById('root'));window.addEventListener('load',fit);window.addEventListener('resize',fit);fit();
 </script></body></html>
 """
 
