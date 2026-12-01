@@ -6187,6 +6187,47 @@ if st.session_state.page_mode == 'governorate':
     st.stop()
 
 
+def render_export_block(a, pbc, lat, lng, radius):
+    from datetime import datetime
+    st.markdown('<div class="section-title">📄 تصدير التقرير</div>', unsafe_allow_html=True)
+    report_filename = f"GBI_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.html"
+    report_html = build_report_html(a, pbc, lat, lng, radius)
+    ec1, ec2, ec3 = st.columns([1, 2, 1])
+    with ec2:
+        st.download_button(
+            label="📄 تصدير التقرير الكامل (HTML قابل للطباعة PDF)",
+            data=report_html.encode('utf-8'),
+            file_name=report_filename,
+            mime="text/html",
+            use_container_width=True,
+        )
+    st.caption("💡 افتح الملف المُحمّل ثم اضغط 'اطبع / احفظ PDF' بالأعلى")
+
+    # ═══════════════════════════════════════════════════════
+
+
+def render_chat_block(a, pbc, lat, lng):
+    st.markdown('<div class="section-title">💬 المستشار الذكي</div>', unsafe_allow_html=True)
+    if not AI_AVAILABLE:
+        st.warning("⚠️ المستشار الذكي يحتاج GEMINI_API_KEY")
+    else:
+        for msg in st.session_state.chat:
+            with st.chat_message(msg['role']):
+                st.markdown(msg['content'])
+        user_msg = st.chat_input("اسأل المستشار عن أي تفصيل في التحليل...")
+        if user_msg:
+            st.session_state.chat.append({'role': 'user', 'content': user_msg})
+            with st.chat_message('user'):
+                st.markdown(user_msg)
+            with st.chat_message('assistant'):
+                with st.spinner("..."):
+                    reply = ai_chat(user_msg, a, pbc, lat, lng)
+                    st.markdown(reply)
+            st.session_state.chat.append({'role': 'assistant', 'content': reply})
+            st.rerun()
+
+
+
 if not st.session_state.analysis:
     # رسالة ترحيب
     st.markdown("""<div style="text-align:center; padding:60px 20px; background:#131826; border-radius:18px; margin-top:20px; border:1px solid #1f2937;">
@@ -6219,6 +6260,24 @@ else:
     lat, lng = data['lat'], data['lng']
     radius = data['radius']
     conf = a.get('confidence', {})
+
+    # ═══════════════════════════════════════════════════════
+    # 🧩 لوحة النتائج المختصرة (أيقونات: ضغطة = عرض/إخفاء، مطولة = تفاصيل)
+    # ═══════════════════════════════════════════════════════
+    from dashboard_ui import render_dashboard
+    if 'view_mode' not in st.session_state:
+        st.session_state.view_mode = 'compact'
+    render_dashboard(a, pbc, lat, lng, radius, conf, score_to_level, CATEGORIES)
+    _vm = st.session_state.view_mode
+    if st.button("📜 عرض التفاصيل الكاملة" if _vm == 'compact' else "🧩 العودة للوحة المختصرة",
+                 use_container_width=True, key="toggle_view_mode"):
+        st.session_state.view_mode = 'full' if _vm == 'compact' else 'compact'
+        st.rerun()
+    if _vm == 'compact':
+        render_export_block(a, pbc, lat, lng, radius)
+        render_chat_block(a, pbc, lat, lng)
+        st.stop()
+
 
     # ═══════════════════════════════════════════════════════
 
@@ -7249,39 +7308,6 @@ else:
     # ═══════════════════════════════════════════════════════
     # 📄 زر تصدير PDF - في الأسفل بعد كل المحتوى
     # ═══════════════════════════════════════════════════════
-    from datetime import datetime
-    st.markdown('<div class="section-title">📄 تصدير التقرير</div>', unsafe_allow_html=True)
-    report_filename = f"GBI_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.html"
-    report_html = build_report_html(a, pbc, lat, lng, radius)
-    ec1, ec2, ec3 = st.columns([1, 2, 1])
-    with ec2:
-        st.download_button(
-            label="📄 تصدير التقرير الكامل (HTML قابل للطباعة PDF)",
-            data=report_html.encode('utf-8'),
-            file_name=report_filename,
-            mime="text/html",
-            use_container_width=True,
-        )
-    st.caption("💡 افتح الملف المُحمّل ثم اضغط 'اطبع / احفظ PDF' بالأعلى")
+    render_export_block(a, pbc, lat, lng, radius)
 
-    # ═══════════════════════════════════════════════════════
-    # 💬 المستشار الذكي
-    # ═══════════════════════════════════════════════════════
-    st.markdown('<div class="section-title">💬 المستشار الذكي</div>', unsafe_allow_html=True)
-    if not AI_AVAILABLE:
-        st.warning("⚠️ المستشار الذكي يحتاج GEMINI_API_KEY")
-    else:
-        for msg in st.session_state.chat:
-            with st.chat_message(msg['role']):
-                st.markdown(msg['content'])
-        user_msg = st.chat_input("اسأل المستشار عن أي تفصيل في التحليل...")
-        if user_msg:
-            st.session_state.chat.append({'role': 'user', 'content': user_msg})
-            with st.chat_message('user'):
-                st.markdown(user_msg)
-            with st.chat_message('assistant'):
-                with st.spinner("..."):
-                    reply = ai_chat(user_msg, a, pbc, lat, lng)
-                    st.markdown(reply)
-            st.session_state.chat.append({'role': 'assistant', 'content': reply})
-            st.rerun()
+    render_chat_block(a, pbc, lat, lng)
