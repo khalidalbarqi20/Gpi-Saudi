@@ -42,7 +42,7 @@ def _act_rows(acts, score_to_level, limit, reasons=False):
     return "".join(out) or '<div class="muted">لا يوجد</div>'
 
 
-def build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categories):
+def build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categories, tools=None, verify=None):
     opp = int(a.get("opportunity_score", 0) or 0)
     sat = int(a.get("saturation_score", 0) or 0)
     dem = int(a.get("demand_score", 0) or 0)
@@ -128,6 +128,26 @@ def build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categor
     tiles.append({"icon": "🚫", "label": "مخاطرة", "val": str(len(worst)),
                   "tap": _act_rows(worst, score_to_level, 3), "more": _act_rows(worst, score_to_level, 6, True)})
 
+    # 🗺️ المعالم السياحية (بعد التحقق: بدون مساجد وبدون قليلة الزيارة)
+    if verify is not None:
+        kept = pbc.get("tourist_attraction", []) or []
+        removed = (verify or {}).get("tourism_removed_list", []) or []
+
+        def _lm(p):
+            rt = f' — ⭐ {_e(p.get("rating"))}' if p.get("rating") else ""
+            rv = f' ({_e(p.get("reviews"))} مراجعة)' if p.get("reviews") else ""
+            ok = "✅" if p.get("tourism_verified") else "❔"
+            return f'<div class="li">{ok} {_e(p.get("name", ""))}<small>{rt}{rv}</small></div>'
+
+        tap_l = "".join(_lm(p) for p in kept[:3]) or '<div class="muted">لا توجد معالم سياحية موثّقة في النطاق ✓</div>'
+        more_l = "".join(_lm(p) for p in kept[:8]) or '<div class="muted">لا توجد معالم سياحية موثّقة في النطاق</div>'
+        if removed:
+            more_l += '<div class="grp" style="margin-top:10px"><b>🚫 استُبعد بعد التحقق</b>' + "".join(
+                f'<div class="li">{_e(r.get("name", ""))}<br><small style="float:none">{_e(r.get("reason", ""))}</small></div>'
+                for r in removed) + "</div>"
+        more_l += '<div class="sub">✅ مؤكَّد من Google • ❔ مصدر بلا مراجعات (غير مؤكَّد)</div>'
+        tiles.append({"icon": "🗺️", "label": "المعالم", "val": str(len(kept)), "tap": tap_l, "more": more_l})
+
     # 🏪 المحلات
     cats_sorted = sorted(pbc.items(), key=lambda x: -len(x[1]))
     chips = "".join(f'<span class="chip">{_e(categories[k]["icon"])} {_e(categories[k]["name"])} <b>{len(v)}</b></span>'
@@ -158,6 +178,7 @@ def build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categor
         ],
         "meta": {"coords": f"{lat:.4f}, {lng:.4f}", "radius": radius, "places": total_places, "conf": cs},
         "tiles": tiles,
+        "tools": [{k: _e(v) for k, v in t.items() if k != "ms"} | {"ms": t.get("ms")} for t in (tools or [])],
     }
 
 
@@ -171,7 +192,17 @@ body{margin:0;background:transparent;color:var(--tx);font-family:'Segoe UI',Taho
 .wrap{background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:14px}
 .head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .brand{font-size:20px;font-weight:900;color:#fff}.brand small{display:block;font-size:11px;color:var(--mut);font-weight:400}
-.badge{background:#3a2a1f;color:#f59e0b;font-size:11px;padding:4px 10px;border-radius:999px}
+.badge{background:#3a2a1f;color:#f59e0b;font-size:11px;padding:4px 10px;border-radius:999px;white-space:nowrap}
+.hr{display:flex;align-items:center;gap:6px}
+.tools{background:#ffffff0d;border:1px solid var(--line);color:var(--mut);border-radius:999px;padding:4px 9px;display:flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;font-family:inherit;touch-action:manipulation}
+.tools.ok{border-color:#10b98166}.tools.limited{border-color:#f59e0b88}.tools.fail{border-color:#ef444488}
+.tools span{margin-inline-start:3px;color:#fff;font-weight:700}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:#64748b}
+.dot.ok{background:#10b981;box-shadow:0 0 6px #10b98188}.dot.fail{background:#ef4444;box-shadow:0 0 6px #ef444488}.dot.limited{background:#f59e0b}.dot.off{background:#64748b}
+.tr{padding:9px 0;border-bottom:1px solid #ffffff10}
+.th{display:flex;align-items:center;gap:8px}.th b{flex:1;color:#fff}.th em{font-style:normal;font-size:11px;color:var(--mut)}
+.td{margin:4px 0 0 0;color:#cbd5e1;font-size:12px;padding-inline-start:16px}
+.tr .sub,.tr .warn{padding-inline-start:16px;margin-top:3px}
 .meta{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
 .m{background:var(--card);border-radius:12px;padding:8px 6px;text-align:center}
 .m b{display:block;font-size:14px;color:#fff;direction:ltr}.m span{font-size:10px;color:var(--mut)}
@@ -217,7 +248,10 @@ function ring(v,c,r,sw){const C=2*Math.PI*r,o=C*(1-Math.max(0,Math.min(100,v))/1
  return `<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${r}" fill="none" stroke="#ffffff14" stroke-width="${sw}"/>
  <circle cx="50" cy="50" r="${r}" fill="none" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${o}" transform="rotate(-90 50 50)"/>
  <text x="50" y="57" text-anchor="middle" font-size="22" font-weight="800" fill="#fff">${v}%</text></svg>`}
-let h=`<div class="head"><div class="brand">📊 GBI<small>تحليل المواقع التجارية</small></div><span class="badge">تحليل أولي</span></div>
+const T=D.tools||[];const SL={ok:'يعمل',fail:'لا يعمل',limited:'تنبيه',off:'غير مفعّل'};
+const worst=T.some(t=>t.state==='fail')?'fail':T.some(t=>t.state==='limited')?'limited':T.some(t=>t.state==='ok')?'ok':'off';
+const toolsChip=T.length?`<button class="tools ${worst}" id="tb" aria-label="حالة الأدوات">${T.map(t=>`<i class="dot ${t.state}"></i>`).join('')}<span>${T.filter(t=>t.state==='ok').length}/${T.length}</span></button>`:'';
+let h=`<div class="head"><div class="brand">📊 GBI<small>تحليل المواقع التجارية</small></div><div class="hr">${toolsChip}<span class="badge">تحليل أولي</span></div></div>
 <div class="meta"><div class="m"><b>${D.meta.places}</b><span>محل مرصود</span></div><div class="m"><b>${D.meta.radius} كم</b><span>نطاق التحليل</span></div><div class="m"><b>${D.meta.conf}%</b><span>ثقة التحليل</span></div></div>
 <div class="hero"><div class="ring main">${ring(D.final,D.final_color,40,9)}<div class="t" style="color:${D.final_color}">${D.final_text}</div><div class="l">${D.final_label}</div></div>`;
 D.gauges.forEach(g=>{h+=`<div class="ring">${ring(g.v,g.c,38,9)}<div class="t" style="color:${g.c}">${g.t}</div><div class="l">${g.label}</div></div>`});
@@ -241,12 +275,17 @@ function place(){const bg=document.getElementById('bg');let top=0,bot=window.inn
  try{const r=window.frameElement.getBoundingClientRect(),ph=window.parent.innerHeight;
   const t=Math.max(0,-r.top),b=Math.min(r.height,ph-r.top);if(b-t>160){top=t;bot=b}}catch(e){}
  bg.style.top=top+'px';bg.style.bottom=Math.max(0,window.innerHeight-bot)+'px'}
-function sheet(i){const t=D.tiles[i];
- document.getElementById('sheet').innerHTML=`<div class="sh"><span>${t.icon} ${t.label}</span><button onclick="closeSheet()">✕</button></div>${t.more}`;
+function openSheet(title,body){
+ document.getElementById('sheet').innerHTML=`<div class="sh"><span>${title}</span><button onclick="closeSheet()">✕</button></div>${body}`;
  place();document.getElementById('bg').classList.add('show')}
+function sheet(i){const t=D.tiles[i];openSheet(`${t.icon} ${t.label}`,t.more)}
+function toolsSheet(){
+ const rows=T.map(t=>`<div class="tr"><div class="th"><i class="dot ${t.state}"></i><b>${t.icon} ${t.name}</b><em>${SL[t.state]||''}${t.ms?' • '+t.ms+'ms':''}</em></div><div class="td">${t.detail}</div>${t.run?`<div class="sub">📊 ${t.run}</div>`:''}${t.hint?`<div class="warn">💡 ${t.hint}</div>`:''}</div>`).join('');
+ openSheet('🛠️ حالة الأدوات',rows+'<div class="sub" style="margin-top:8px">الفحص حيّ ويُحدَّث كل 15 دقيقة • زر «🔄 فحص الأدوات» تحت اللوحة يعيده الآن</div>')}
 function closeSheet(){document.getElementById('bg').classList.remove('show')}
 try{window.parent.addEventListener('scroll',()=>{if(document.getElementById('bg').classList.contains('show'))place()},true)}catch(e){}
 document.getElementById('bg').addEventListener('click',e=>{if(e.target.id==='bg')closeSheet()});
+const _tb=document.getElementById('tb');if(_tb)_tb.addEventListener('click',toolsSheet);
 
 document.querySelectorAll('.tile').forEach(el=>{
  let timer=null,long=false,moved=false,sx=0,sy=0;const i=+el.dataset.i;
@@ -267,7 +306,7 @@ new ResizeObserver(fit).observe(document.getElementById('root'));window.addEvent
 """
 
 
-def render_dashboard(a, pbc, lat, lng, radius, conf, score_to_level, categories):
-    data = build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categories)
+def render_dashboard(a, pbc, lat, lng, radius, conf, score_to_level, categories, tools=None, verify=None):
+    data = build_dashboard_data(a, pbc, lat, lng, radius, conf, score_to_level, categories, tools, verify)
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     components.html(_TEMPLATE.replace("__DATA__", payload), height=640, scrolling=False)

@@ -2147,7 +2147,7 @@ def search_google_places(lat, lng, radius_km, api_key, cats_to_search=None):
         'X-Goog-FieldMask': (
             'places.displayName,places.location,places.rating,'
             'places.userRatingCount,places.businessStatus,places.formattedAddress,'
-            'places.id'
+            'places.id,places.types,places.primaryType'
         ),
     }
 
@@ -2203,6 +2203,8 @@ def search_google_places(lat, lng, radius_km, api_key, cats_to_search=None):
                 'reviews': place.get('userRatingCount'),
                 'rating_source': 'google_places' if place.get('rating') else None,
                 'google_place_id': place.get('id'),
+                'types': place.get('types') or [],
+                'primary_type': place.get('primaryType'),
             })
         return cat, places_out
 
@@ -2223,6 +2225,13 @@ def search_google_places(lat, lng, radius_km, api_key, cats_to_search=None):
 # ════════════════════════════════════════════════════════════════
 # 🔄 دمج النتائج من مصادر متعددة
 # ════════════════════════════════════════════════════════════════
+def _carry_google_fields(sp, place):
+    """ينقل مراجعات/أنواع Google للمحل الموجود (كان يضيع لو جاء Mapbox/OSM أولاً)"""
+    for k in ('reviews', 'types', 'primary_type', 'google_place_id'):
+        if place.get(k) and not sp.get(k):
+            sp[k] = place[k]
+
+
 def merge_sources(*results_dicts):
     """
     يدمج نتائج من عدة مصادر مع dedup ذكي
@@ -2266,6 +2275,7 @@ def merge_sources(*results_dicts):
                             if place.get('rating') and not sp.get('rating'):
                                 sp['rating'] = place['rating']
                                 sp['rating_source'] = new_source
+                            _carry_google_fields(sp, place)
                             break
                     continue
                 
@@ -2285,6 +2295,7 @@ def merge_sources(*results_dicts):
                             if place.get('rating') and not sp.get('rating'):
                                 sp['rating'] = place['rating']
                                 sp['rating_source'] = new_source
+                            _carry_google_fields(sp, place)
                             is_dup = True
                             break
                 if is_dup:
@@ -2417,6 +2428,22 @@ def comprehensive_scan(lat, lng, radius_km, sources=None, progress_callback=None
     else:
         results = mapbox_results
     
+    # 🧭 التحقق من المعالم السياحية (مساجد/أماكن غير سياحية/قليلة الزيارة تُحذف)
+    tourism_stats = {'tourism_checked': 0, 'tourism_removed': 0, 'tourism_removed_list': []}
+    try:
+        from tools_status import verify_tourist_places
+        _t_all = results.get('tourist_attraction') or []
+        if _t_all:
+            _kept, _removed = verify_tourist_places(_t_all)
+            tourism_stats = {'tourism_checked': len(_t_all), 'tourism_removed': len(_removed),
+                             'tourism_removed_list': _removed[:8]}
+            if _kept:
+                results['tourist_attraction'] = _kept
+            else:
+                results.pop('tourist_attraction', None)
+    except Exception:
+        pass
+
     # ملخص المصادر
     ratings = all_ratings_summary(results)
     rated_total = sum(s['rated_count'] for s in ratings.values())
@@ -2430,6 +2457,7 @@ def comprehensive_scan(lat, lng, radius_km, sources=None, progress_callback=None
         'ratings': ratings,            # 🆕 ملخص تقييمات لكل فئة
         'rated_places_total': rated_total,  # 🆕 إجمالي المحلات المقيَّمة
     }
+    source_stats.update(tourism_stats)
 
     return results, truncation_flags, source_stats
 
@@ -6267,12 +6295,29 @@ else:
     from dashboard_ui import render_dashboard
     if 'view_mode' not in st.session_state:
         st.session_state.view_mode = 'compact'
-    render_dashboard(a, pbc, lat, lng, radius, conf, score_to_level, CATEGORIES)
+    _ss = st.session_state.get('source_stats') or {}
+    _tools = None
+    try:  # حالة الأدوات: لو فشل الفحص لأي سبب تبقى اللوحة تعمل بدونها
+        from tools_status import check_tools, with_run_stats
+        _tools = with_run_stats(check_tools(MAPBOX, GOOGLE_PLACES_KEY), _ss)
+    except Exception:
+        _tools = None
+    render_dashboard(a, pbc, lat, lng, radius, conf, score_to_level, CATEGORIES,
+                     tools=_tools, verify=_ss if 'tourism_checked' in _ss else None)
     _vm = st.session_state.view_mode
-    if st.button("📜 عرض التفاصيل الكاملة" if _vm == 'compact' else "🧩 العودة للوحة المختصرة",
-                 use_container_width=True, key="toggle_view_mode"):
-        st.session_state.view_mode = 'full' if _vm == 'compact' else 'compact'
-        st.rerun()
+    _c1, _c2 = st.columns([3, 2])
+    with _c1:
+        if st.button("📜 عرض التفاصيل الكاملة" if _vm == 'compact' else "🧩 العودة للوحة المختصرة",
+                     use_container_width=True, key="toggle_view_mode"):
+            st.session_state.view_mode = 'full' if _vm == 'compact' else 'compact'
+            st.rerun()
+    with _c2:
+        if _tools is not None and st.button("🔄 فحص الأدوات", use_container_width=True, key="recheck_tools"):
+            try:
+                check_tools.clear()
+            except Exception:
+                pass
+            st.rerun()
     if _vm == 'compact':
         render_export_block(a, pbc, lat, lng, radius)
         render_chat_block(a, pbc, lat, lng)
