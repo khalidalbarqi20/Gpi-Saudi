@@ -90,6 +90,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
     menu_items={'Get Help': None, 'Report a bug': None, 'About': None}
 )
+st.caption("build 18a99e3")
 
 
 # ============================================================================
