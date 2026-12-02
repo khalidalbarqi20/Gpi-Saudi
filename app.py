@@ -90,7 +90,6 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
     menu_items={'Get Help': None, 'Report a bug': None, 'About': None}
 )
-st.caption("build 18a99e3")
 
 
 # ============================================================================
@@ -5291,7 +5290,6 @@ st.markdown(f"""<div class="top-bar">
         <div class="brand-sub">الاستثمار الذكي v3</div>
     </div>
     <div class="top-bar-left">
-        {api_badge}
         <div class="user-pill">
             <div class="user-avatar">G</div>
             <div>
