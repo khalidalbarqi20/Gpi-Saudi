@@ -2125,6 +2125,10 @@ def search_foursquare(lat, lng, radius_km, api_key, cats_to_search=None):
     return results
 
 
+# 🔎 آخر تشغيل لـ Google Places: كم طلب فشل ولماذا (لتظهر الأسباب الحقيقية في شارة الأدوات)
+_GOOGLE_RUN = {'failed': 0, 'total': 0, 'sample': None}
+
+
 def search_google_places(lat, lng, radius_km, api_key, cats_to_search=None):
     """
     🆕 البحث عبر Google Places API (New) - Nearby Search.
@@ -2152,6 +2156,7 @@ def search_google_places(lat, lng, radius_km, api_key, cats_to_search=None):
     }
 
     results = {cat: [] for cat in cats_to_search}
+    _GOOGLE_RUN.update({'failed': 0, 'total': 0, 'sample': None})
 
     def _fetch_one(cat):
         g_type = MAPBOX_TO_GOOGLE_PLACES.get(cat)
@@ -2168,12 +2173,25 @@ def search_google_places(lat, lng, radius_km, api_key, cats_to_search=None):
             },
             "languageCode": "ar",
         }
+        _GOOGLE_RUN['total'] += 1
         try:
             r = requests.post(url, json=body, headers=headers, timeout=8)
             if r.status_code != 200:
+                _GOOGLE_RUN['failed'] += 1
+                if _GOOGLE_RUN['sample'] is None:
+                    try:
+                        _e = (r.json().get('error') or {})
+                        _m = str(_e.get('message', '')).replace(api_key, '***')[:160]
+                        _s = str(_e.get('status', ''))
+                    except Exception:
+                        _m, _s = '', ''
+                    _GOOGLE_RUN['sample'] = {'code': r.status_code, 'status': _s, 'msg': _m}
                 return cat, []
             data = r.json()
         except Exception:
+            _GOOGLE_RUN['failed'] += 1
+            if _GOOGLE_RUN['sample'] is None:
+                _GOOGLE_RUN['sample'] = {'code': 0, 'status': 'NETWORK', 'msg': 'تعذّر الاتصال'}
             return cat, []
 
         places_out = []
@@ -2404,11 +2422,13 @@ def comprehensive_scan(lat, lng, radius_km, sources=None, progress_callback=None
     # 🟢 Google Places (تقييمات + حالة الإغلاق - مفتاح مخفي من إعدادات الخادم)
     # 🔧 إصلاح: كان المفتاح موجوداً عند خالد لكن غير مستخدم إطلاقاً في الكود
     gp_results = {}
+    _gp_run = None  # لقطة أخطاء Google لهذا المسح فقط
     if sources.get('google_places') and sources.get('google_places_key'):
         if progress_callback:
             progress_callback("🟢 جاري المسح من Google Places...", 72)
         try:
             gp_results = search_google_places(lat, lng, radius_km, sources['google_places_key'])
+            _gp_run = dict(_GOOGLE_RUN)
         except Exception:
             gp_results = {}
 
@@ -2452,6 +2472,7 @@ def comprehensive_scan(lat, lng, radius_km, sources=None, progress_callback=None
         'osm_total': sum(len(v) for v in osm_results.values()) if osm_results else 0,
         'foursquare_total': sum(len(v) for v in fsq_results.values()) if fsq_results else 0,
         'google_places_total': sum(len(v) for v in gp_results.values()) if gp_results else 0,
+        'google_errors': _gp_run,
         'sources_used': [k for k in ['mapbox', 'osm', 'foursquare', 'google_places']
                          if k == 'mapbox' or (k == 'osm' and sources.get('osm', True)) or sources.get(k)],
         'ratings': ratings,            # 🆕 ملخص تقييمات لكل فئة
@@ -5889,6 +5910,26 @@ if analyze_btn:
     # احفظ في a للاستخدام في العرض
     a['_gov_profile'] = _gov_profile
     a['_gov_name'] = _gov_name
+
+    # 🌍 سياق المنطقة: مناخ/طرق/سياحة موثّقة/ثقافة/حركة السوق (كل قسم مستقل، وفشله لا يوقف التحليل)
+    _progress_update("🌍 66% - جمع بيانات المناخ والطرق والثقافة...", 66)
+    a['area_context'] = None
+    a['area_context_error'] = ''
+    try:
+        from area_context import build_context
+        _region = ((a.get('gov_info') or {}).get('data') or {}).get('region', '')
+        a['area_context'] = build_context(lat, lng, radius, _gov_name, _region, pbc,
+                                          GOOGLE_PLACES_KEY, GEMINI_KEY, CATEGORIES)
+        _ev = (a['area_context'] or {}).get('tourism') or {}
+        if _ev.get('ok') and isinstance(_gov_profile, dict):
+            # مستوى السياحة يُصحَّح بدليل Google (بدل الملف الثابت) ويُحفظ الأصلي للعرض
+            _gov_profile = dict(_gov_profile)
+            _gov_profile['tourism_level_static'] = _gov_profile.get('tourism_level')
+            _gov_profile['tourism_level'] = _ev['level']
+            a['_gov_profile'] = _gov_profile
+    except Exception as _ctx_err:
+        a['area_context'] = None
+        a['area_context_error'] = f"{type(_ctx_err).__name__}: {str(_ctx_err)[:100]}"
     best, worst, all_ranked = rank_all_activities(pbc, a['dna'], a['traffic_score'], a['pop_score'], a['accessibility_score'], field_data=fi, local_population=a.get('local_population'), truncation_flags=truncation_flags, gov_profile=_gov_profile, gov_name=_gov_name)
     a['best_activities'] = best
     a['worst_activities'] = worst
@@ -6295,14 +6336,19 @@ else:
     if 'view_mode' not in st.session_state:
         st.session_state.view_mode = 'compact'
     _ss = st.session_state.get('source_stats') or {}
+    _ctx = a.get('area_context')
     _tools = None
-    try:  # حالة الأدوات: لو فشل الفحص لأي سبب تبقى اللوحة تعمل بدونها
+    try:  # حالة الأدوات: لو فشل الفحص تبقى اللوحة تعمل، لكن نُظهر السبب الفعلي
         from tools_status import check_tools, with_run_stats
         _tools = with_run_stats(check_tools(MAPBOX, GOOGLE_PLACES_KEY), _ss)
-    except Exception:
-        _tools = None
+        from area_context import merge_status
+        _tools = merge_status(_tools, _ctx)
+    except Exception as _tools_err:
+        st.caption(f"⚠️ تعذّر فحص الأدوات: {type(_tools_err).__name__}: {str(_tools_err)[:100]}")
+    if a.get('area_context_error'):
+        st.caption(f"⚠️ تعذّر جمع سياق المنطقة: {a['area_context_error']}")
     render_dashboard(a, pbc, lat, lng, radius, conf, score_to_level, CATEGORIES,
-                     tools=_tools, verify=_ss if 'tourism_checked' in _ss else None)
+                     tools=_tools, verify=_ss if 'tourism_checked' in _ss else None, ctx=_ctx)
     _vm = st.session_state.view_mode
     _c1, _c2 = st.columns([3, 2])
     with _c1:

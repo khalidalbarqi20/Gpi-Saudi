@@ -75,28 +75,34 @@ def check_mapbox(token):
 
 
 # ═════════════════════════ Google ═════════════════════════
+def google_reason(code, status, msg):
+    """يحوّل رد خطأ Google إلى (حالة، سبب عربي، تلميح). يُستخدم بالفحص الحي وبأخطاء التحليل الفعلي."""
+    status, low = str(status or ""), str(msg or "").lower()
+    if status == "API_KEY_INVALID" or "api key not valid" in low:
+        return "fail", "المفتاح غير صالح", "تأكد من GOOGLE_PLACES_API_KEY في secrets"
+    if "billing" in low:
+        return "fail", "الفوترة غير مفعّلة", "فعّل الفوترة على مشروع Google Cloud"
+    if status == "SERVICE_DISABLED" or "has not been used" in low or "is disabled" in low:
+        return "fail", "Places API (New) غير مفعّلة", "فعّلها من Google Cloud ← APIs & Services"
+    if "referer" in low or "ip address" in low or "not authorized" in low or "restriction" in low:
+        return ("fail", "قيود المفتاح تمنع السيرفر",
+                "اجعل Application restriction = None وقيّده بـ Places API فقط")
+    if code == 429 or status == "RESOURCE_EXHAUSTED":
+        return "limited", "تجاوز الحصة (429)", "راجع حدود الاستخدام في Google Cloud"
+    if code == 0 or status == "NETWORK":
+        return "fail", "تعذّر الاتصال بالخدمة", "تحقق من الشبكة"
+    if code in (401, 403) or status == "PERMISSION_DENIED":
+        return "fail", f"ممنوع ({code})", "راجع صلاحيات المفتاح"
+    return "fail", f"رد غير متوقع ({code})", _scrub(msg)[:80]
+
+
 def _google_error(r, key, id_, nm, ic, ms):
     try:
         e = (r.json() or {}).get("error", {}) or {}
     except Exception:
         e = {}
-    status = str(e.get("status", ""))
-    msg = _scrub(e.get("message", ""), key)
-    low = msg.lower()
-    if status == "API_KEY_INVALID" or "api key not valid" in low:
-        return _res(id_, nm, ic, "fail", "المفتاح غير صالح", "تأكد من GOOGLE_PLACES_API_KEY في secrets", ms)
-    if "billing" in low:
-        return _res(id_, nm, ic, "fail", "الفوترة غير مفعّلة", "فعّل الفوترة على مشروع Google Cloud", ms)
-    if status == "SERVICE_DISABLED" or "has not been used" in low or "is disabled" in low:
-        return _res(id_, nm, ic, "fail", "Places API (New) غير مفعّلة", "فعّلها من Google Cloud ← APIs & Services", ms)
-    if "referer" in low or "ip address" in low or "not authorized" in low or "restriction" in low:
-        return _res(id_, nm, ic, "fail", "قيود المفتاح تمنع السيرفر",
-                    "اجعل Application restriction = None وقيّده بـ Places API فقط", ms)
-    if r.status_code == 429 or status == "RESOURCE_EXHAUSTED":
-        return _res(id_, nm, ic, "limited", "تجاوز الحصة (429)", "راجع حدود الاستخدام في Google Cloud", ms)
-    if r.status_code in (401, 403) or status == "PERMISSION_DENIED":
-        return _res(id_, nm, ic, "fail", f"ممنوع ({r.status_code})", "راجع صلاحيات المفتاح", ms)
-    return _res(id_, nm, ic, "fail", f"رد غير متوقع ({r.status_code})", msg[:80], ms)
+    st_, detail, hint = google_reason(r.status_code, e.get("status", ""), _scrub(e.get("message", ""), key))
+    return _res(id_, nm, ic, st_, detail, hint, ms)
 
 
 def _google_call(key, endpoint, body, id_, nm, ic):
@@ -153,7 +159,16 @@ def with_run_stats(tools, source_stats):
             elif t["id"] == "google_nearby" and "google_places_total" in ss:
                 used = "google_places" in (ss.get("sources_used") or [])
                 n = int(ss.get("google_places_total") or 0)
-                if used:
+                ge = ss.get("google_errors") or {}
+                if used and ge.get("failed"):
+                    # الفحص الحي (أصغر طلب) نجح لكن طلبات التحليل الفعلية فشلت: نعرض السبب الحقيقي
+                    sample = ge.get("sample") or {}
+                    stt, detail, hint = google_reason(sample.get("code"), sample.get("status"), sample.get("msg"))
+                    t["state"] = stt
+                    t["detail"] = f"فشل {ge['failed']} من {ge.get('total', '?')} طلب في التحليل: {detail}"
+                    t["hint"] = hint
+                    t["run"] = f"جلبت {n} محل في هذا التحليل"
+                elif used:
                     t["run"] = f"جلبت {n} محل في هذا التحليل"
                     if t["state"] == "ok" and n == 0:
                         t["state"] = "limited"
